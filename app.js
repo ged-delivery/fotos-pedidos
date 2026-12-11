@@ -7,7 +7,7 @@
   var CFG = window.GED_CONFIG || {};
   var VER = CFG.VERSION || '1.2.0';
   var MAX_SIDE = 1600, QUALITY = 0.8, GPS_FRESH_MS = 10 * 60 * 1000, MAX_FOTOS = 4;
-  var DEF_MARCAS = ['DS', 'MT', 'MG'];
+  var DEF_MARCAS = ['DS', 'MT', 'MG', 'SR', 'PK', 'LE'];
   var DEF_APPS = ['PEYA', 'RAPPI', 'RAPPI-T', 'MELI', 'UBER', 'PROPIO'];
   var APP_LABEL = { 'RAPPI-T': 'RAPPI T' };
   var LABELS = {
@@ -18,8 +18,8 @@
   /* Calidad de la foto (se ajusta en config.js con fotos reales; ver la guía) */
   function num(v, d) { return typeof v === 'number' && isFinite(v) ? v : d; }
   var Q = {
-    sharpMin: num(CFG.Q_SHARP_MIN, 35),     // índice de nitidez por debajo del cual se avisa "movida"
-    sharpOk: num(CFG.Q_SHARP_OK, 80),       // índice a partir del cual la nitidez vale 100
+    sharpMin: num(CFG.Q_SHARP_MIN, 45),     // índice de nitidez por debajo del cual se avisa "movida"
+    sharpOk: num(CFG.Q_SHARP_OK, 65),       // índice a partir del cual la nitidez vale 100
     darkMean: num(CFG.Q_DARK_MEAN, 55),     // brillo promedio (0-255) por debajo del cual se avisa "oscura"
     glare: num(CFG.Q_GLARE, 0.2),           // fracción de píxeles quemados a partir de la cual se avisa "reflejo"
     low: num(CFG.Q_LOW, 60)                 // puntaje por debajo del cual se avisa y se pide repetir
@@ -493,18 +493,34 @@
       var mean = sum / n, gv = 0;
       for (i = 0; i < n; i++) { var dv = gray[i] - mean; gv += dv * dv; }
       gv /= n;
-      var s1 = 0, s2 = 0, m = 0, x, yy, k, l;
-      for (yy = 1; yy < H - 1; yy++) {
-        for (x = 1; x < W - 1; x++) {
-          k = yy * W + x; l = 4 * gray[k] - gray[k - 1] - gray[k + 1] - gray[k - W] - gray[k + W];
-          s1 += l; s2 += l * l; m++;
+      /* Nitidez: se compara la imagen con una copia desenfocada. En una foto nítida el desenfoque borra mucho detalle;
+         en una foto ya movida casi no hay detalle que borrar. Resultado: 0-100 (≈55-85 nítida, menos de 45 movida). */
+      var bh = new Float32Array(n), bv = new Float32Array(n), x, yy, k, j2, sA, sB, K = 4;
+      for (yy = 0; yy < H; yy++) {
+        for (x = 0; x < W; x++) {
+          sA = 0; sB = 0;
+          for (j2 = -K; j2 <= K; j2++) {
+            sA += gray[yy * W + Math.min(W - 1, Math.max(0, x + j2))];
+            sB += gray[Math.min(H - 1, Math.max(0, yy + j2)) * W + x];
+          }
+          bh[yy * W + x] = sA / (2 * K + 1); bv[yy * W + x] = sB / (2 * K + 1);
         }
       }
-      var lap = s2 / m - (s1 / m) * (s1 / m);
-      var sh = Math.min(9999, Math.round(lap / (gv + 1) * 100));      // nitidez relativa al contraste de la escena
+      var tot = 0, lost = 0, d1, d2, b1, b2;
+      for (yy = 0; yy < H - 1; yy++) {
+        for (x = 0; x < W - 1; x++) {
+          k = yy * W + x;
+          d1 = Math.abs(gray[k] - gray[k + 1]); d2 = Math.abs(gray[k] - gray[k + W]);
+          b1 = Math.abs(bh[k] - bh[k + 1]); b2 = Math.abs(bv[k] - bv[k + W]);
+          tot += d1 + d2;
+          if (d1 > b1) lost += d1 - b1;
+          if (d2 > b2) lost += d2 - b2;
+        }
+      }
+      var sh = tot > n * 0.5 ? Math.round(100 * lost / tot) : 0;       // casi sin detalle (lente tapada, pared lisa) = sin nitidez
       var brightFrac = bright / n;
 
-      var sharpScore = Math.max(0, Math.min(1, (sh - 15) / Math.max(1, Q.sharpOk - 15)));
+      var sharpScore = Math.max(0, Math.min(1, (sh - 25) / Math.max(1, Q.sharpOk - 25)));
       var lightScore = mean < 90 ? (mean - 20) / 70 : mean > 185 ? (245 - mean) / 60 : 1;
       lightScore = Math.max(0, Math.min(1, lightScore));
       if (brightFrac > 0.1) lightScore *= Math.max(0, 1 - (brightFrac - 0.1) * 3);
